@@ -1,18 +1,25 @@
 /*
  * shmup_profile.c - Flash save: continue setting + top-10 high scores
  *
- * Save layout (512 bytes, one append-only slot in flash block 33):
+ * Save layout (512 bytes, one record of the two-bank flash journal):
  *   Offset  0..3  : magic { 0xCA, 0xFE, 0x20, 0x26 }
  *   Offset  4     : version (SHMUP_SAVE_VERSION)
  *   Offset  5     : continue_setting (0..10)
  *   Offset  6..7  : reserved
- *   Offset  8..67 : 10 × SaveHighScoreEntry (6 bytes each)
- *   Offset  68    : checksum (sum of bytes 0..67 XOR 0x5A)
- *   Offset  69..511: padding (zeros)
+ *   Offset  8..87 : 10 × SaveHighScoreEntry (6 bytes of fields, but cc900
+ *                   pads each entry to 8 - measured on the ROM 2026-10-09)
+ *   Offset  88    : checksum (sum of bytes 0..503 XOR 0x5A)
+ *   Offset  89..503: padding (zeros)
+ *   Offset 504..511: flash journal (sequence, CRC16, tag, commit), stamped by
+ *                    ngpc_flash_save() AFTER the checksum: never summed.
  *
  * Checksum note: the checksum field itself falls within the summed range.
  * save_checksum_compute() subtracts the stored checksum before XOR so the
  * digest covers only the data bytes.
+ *
+ * Saves of the old append-only driver (before 2026-10) summed 0..510, but
+ * their bytes 504..510 were zero padding: the same checksum validates them,
+ * and shmup_profile_init() recovers them with ngpc_flash_load_legacy().
  *
  * Score storage: score is split into lo/hi bytes because cc900 struct
  * alignment may not guarantee u16 is stored as a single word.
@@ -45,7 +52,7 @@ typedef struct {
     u8 reserved0;
     u8 reserved1;
     SaveHighScoreEntry scores[SHMUP_HIGHSCORE_COUNT]; /* 10 × 6 = 60 bytes */
-    u8 checksum;          /* byte 68; see save_checksum_compute() */
+    u8 checksum;          /* byte 88 (entries padded to 8); see save_checksum_compute() */
     u8 padding[SAVE_SIZE - 69]; /* zero-filled to reach SAVE_SIZE bytes */
 } ShmupSaveData;
 
@@ -69,10 +76,10 @@ static u8 save_checksum_compute(const ShmupSaveData *save)
     u8 sum = 0u;
     u16 i;
 
-    for (i = 0; i < (SAVE_SIZE - 1u); i++) {
+    for (i = 0; i < (u16)NGPC_FLASH_PAYLOAD; i++) {
         sum = (u8)(sum + raw[i]);
     }
-    /* The checksum field (byte 68) falls within the loop range and is
+    /* The checksum field (byte 88) falls within the loop range and is
      * self-referential. Subtract it out so the digest covers only data. */
     sum = (u8)(sum - save->checksum);
     return (u8)(sum ^ 0x5Au);
@@ -129,11 +136,14 @@ static void save_commit(void)
     /* FSAV: confirm save_commit was reached and which continue value is being written */
     NGPC_LOG_HEX("FSAV", s_save.continue_setting);
     s_save.checksum = save_checksum_compute(&s_save);
-    ngpc_flash_save(&s_save);
+    /* 1 only once the slot reads back identical. On 0 the previous record is
+     * still current: stay dirty, the next flush retries on a fresh slot. */
+    if (ngpc_flash_save(&s_save)) {
+        s_save_dirty = 0u;
+    }
     NGPC_LOG_HEX("FWRT", ngpc_flash_exists());
     /* FVFY: 0=flash matches exactly, >0=N bytes wrong (write incomplete/failed) */
     NGPC_LOG_HEX("FVFY", ngpc_flash_verify(&s_save));
-    s_save_dirty = 0u;
 }
 
 void shmup_profile_init(void)
@@ -153,6 +163,14 @@ void shmup_profile_init(void)
             return;
         }
         NGPC_LOG_HEX("INVL", 1u); /* reached only if validation fails */
+    } else if (ngpc_flash_load_legacy(&s_save)) {
+        /* A save of the old append-only driver: keep the player's scores. */
+        NGPC_LOG_HEX("FLEG", 1u);
+        if (save_is_valid(&s_save)) {
+            s_save_dirty = 0u;
+            return;
+        }
+        NGPC_LOG_HEX("INVL", 2u);
     } else {
         NGPC_LOG_HEX("FEXS", 0u); /* flash not found on boot */
     }

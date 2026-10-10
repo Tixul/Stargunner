@@ -82,6 +82,9 @@
 #define PAD_A           0x10
 #define PAD_B           0x20
 #define PAD_OPTION      0x40
+/* Bit 7: NO BUTTON on an NGPC, and NOT the power switch (SysWork.txt ties it
+ * to an external NEOGEO controller). The switch is only reported by
+ * HW_USR_SHUTDOWN. Name kept so old code still builds. */
 #define PAD_POWER       0x80
 
 /* ======================================================================
@@ -182,8 +185,14 @@
 #define HW_PAL_BG       ((volatile u16 *)0x83E0)    /* Background palette     */
 #define HW_PAL_WIN      ((volatile u16 *)0x83F0)    /* Window palette         */
 
-/* 12-bit RGB color macro (4 bits per channel, 0-15) */
-#define RGB(r, g, b)    ((u16)((r) & 0xF) | (((g) & 0xF) << 4) | (((b) & 0xF) << 8))
+/* 12-bit RGB color macro (4 bits per channel, 0-15).
+ * EVERY TERM IS WIDENED BEFORE IT IS SHIFTED. Written without the casts, cc900
+ * folded the expression at 8 bits: the blue term was shifted out and the byte
+ * left was sign-extended, so RGB(1, 8, 1) reached the palette as 0xFF81
+ * (full blue). Any colour with green >= 8 was affected. */
+#define RGB(r, g, b)    ((u16)(((u16)((r) & 0xFu))         \
+                             | ((u16)((g) & 0xFu) << 4)    \
+                             | ((u16)((b) & 0xFu) << 8)))
 
 /* ======================================================================
  * SPRITE VRAM
