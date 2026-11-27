@@ -11,8 +11,13 @@ REM ============================================================
 REM --- Toolchain path (Toshiba cc900 compiler) ---
 SET compilerPath=C:\t900
 
-REM --- Path to system.lib (required for CLR_FLASH_RAM — block 33 save workaround for BIOS bug) ---
-SET systemLibPath=C:\Users\wilfr\Desktop\NGPC_RAG\04_MY_PROJECTS\NeoGeo_Windcup\system.lib
+REM --- Library linked last: ngpcraft (free, lib\ngpcraft.lib), official (the kit's
+REM     c900ml.lib from compilerPath\LIB, plus system.lib) or none. See lib\README.md ---
+SET NGPC_LIB=ngpcraft
+
+REM --- Optional: path to the proprietary system.lib. Leave EMPTY: the free
+REM     lib\ngpcraft.lib (same routines, MIT) is linked automatically by the makefile.
+SET systemLibPath=
 
 REM --- ROM name (also update CartTitle in src/core/carthdr.h) ---
 SET romName=main
